@@ -16,7 +16,7 @@
 
 Offline Mandarin TTS on commodity hardware: reading assistants, IVR prompts, accessibility, embedded/CPU deployments, education. Real-time on CPU (≈50× faster than real time via ONNX Runtime on a desktop CPU).
 
-**Out of scope:** English or other languages, dialects, code-switching, voice cloning, singing. The model refuses text with no pronounceable Chinese content.
+**Out of scope:** English or other languages, dialects, code-switching, voice cloning, singing. A built-in text-normalisation layer (`zh_tn`) converts numbers (including `2.5万`/`1.2亿` magnitudes, `①②③` list numbers, `Ⅲ期` Roman numerals, fractions such as `1/2`→二分之一, arithmetic `3+2=5`, units `16GB`/`2.4GHz`/`100W`, scores `3:2`, angles `90°`, and identifiers `#123`), dates, times, currency, percentages and phone/code digit sequences. Every Latin run is read letter-by-letter (e.g. `hello`→艾尺伊艾勒艾勒欧, `iPhone15`→艾皮艾尺欧恩伊十五), kana gets an approximate Mandarin reading (e.g. `こんにちは`→扣恩尼七哈), and all printable ASCII symbols have readings. Common emoji map to Chinese words, while other emoji, zero-width characters and control characters are skipped with a stderr notice. Extra punctuation (`《》〈〉「」『』【】〔〕[] {} · ‥` plus ASCII/typographic quotes and parentheses) is folded onto the 13 existing punctuation tokens. The only remaining refusal is text in other writing systems (Cyrillic, Greek, Arabic, Hebrew, Thai, Devanagari, private-use, …), which exits with code 2 and writes no audio file. The letter-name and kana readings are approximations whose listening quality is unverified.
 
 ## Training data
 
@@ -59,7 +59,7 @@ Intelligibility: teacher references were screened with faster-whisper CER = 0 fo
 ## Limitations
 
 - Naturalness is below large neural TTS models; the trade-off is 4.5M parameters and CPU real-time inference.
-- Text normalization is minimal (pypinyin defaults for numbers/dates); no English fallback.
+- Text normalization (`zh_tn`) covers Chinese cardinals; magnitudes such as `2.5万`/`1.2亿`; `①②③` list numbers; `Ⅲ期` Roman numerals; fractions (`1/2`→二分之一); arithmetic (`3+2=5`); dates, times, currency, percentages and phone/code digit sequences; units (`16GB`/`2.4GHz`/`100W`); scores (`3:2`); angles (`90°`); and identifiers (`#123`). Every Latin run is read letter-by-letter, kana gets an approximate Mandarin reading, and all printable ASCII symbols have readings; common emoji map to Chinese words, while other emoji, zero-width characters and control characters are skipped with a stderr notice; extra punctuation (`《》〈〉「」『』【】〔〕[] {} · ‥` plus ASCII/typographic quotes and parentheses) folds onto the 13 existing punctuation tokens. The only remaining refusal is other writing systems (Cyrillic, Greek, Arabic, Hebrew, Thai, Devanagari, private-use, …), which exits with code 2 and no WAV. The letter-name and kana readings are approximations whose listening quality is unverified.
 - Tone sandhi is handled by pypinyin's dictionary, not by a learned prosody model; occasional mis-tones on rare polyphones.
 - Trained on read-style synthetic speech; conversational/emotional expressiveness is limited.
 

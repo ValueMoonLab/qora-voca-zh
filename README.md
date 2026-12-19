@@ -18,7 +18,7 @@ A 4.5M-parameter, three-voice Mandarin Chinese text-to-speech model, trained fro
 |---|---|
 | 参数量 | **4,532,299**（4.5M） |
 | 音色 | **F2**（年轻女声，清亮温柔）/ **M2**（成熟男声，低沉浑厚）/ **M3**（年轻男声，清亮突出） |
-| 语言 | 普通话（仅中文；拉丁/假名文本会被拒绝并提示） |
+| 语言 | 普通话（仅中文；数字/日期/单位等做 TN；拉丁字母逐字母读、假名近似中文读、常用 emoji 映射为中文词，其余 emoji/零宽/控制字符跳过并提示；其他文字系统会被拒绝） |
 | 采样率 | 24 kHz 单声道 |
 | 权重 | PyTorch checkpoint **17.3 MB** / ONNX **21.4 MB** |
 | 推理 | **CPU 即可**，无需 GPU、无需神经声码器 |
@@ -124,10 +124,10 @@ ASR 可懂度（faster-whisper 转写 vs 原文 CER）见 `docs/model-card.md`�
 
 ```bash
 pip install -e ".[dev]"
-PYTHONPATH=src python -m pytest tests -q     # 69 passed
+PYTHONPATH=src python -m pytest tests -q     # 115 passed, 2 skipped
 ```
 
-测试覆盖：中文前端（符号表/声调/多音字/零声母/UNK）、模型前向与 padding 不变性、数据加载、CTC 对齐、ONNX 导出一致性、长文本分句与峰值限制、CLI。
+测试覆盖：中文前端（符号表/声调/多音字/零声母/UNK）、文本归一化（TN）、模型前向与 padding 不变性、数据加载、CTC 对齐、ONNX 导出一致性、长文本分句与峰值限制、CLI。
 
 ## 许可
 
@@ -138,13 +138,13 @@ PYTHONPATH=src python -m pytest tests -q     # 69 passed
 
 ## 局限
 
-- 仅普通话；不支持英文/方言/代码切换（会明确拒绝）。
+- 仅普通话；不支持方言。所有拉丁字母连续段（含任意英文单词和大小写，如 `hello`→「艾尺伊艾勒艾勒欧」、`iPhone15`→「艾皮艾尺欧恩伊十五」）一律按字母名逐字母读；假名按近似中文音读（如 `こんにちは`→「扣恩尼七哈」）；所有可打印 ASCII 符号均有读法（`@`→艾特、`|`→竖线、`\`→反斜线、`/`→斜线、`*`→星号、`^`→尖号、`<>`→小于号/大于号、`~`→波浪号、`_`→下划线、`` ` ``→反引号，字母数字之间的 `.`→点）；常用 emoji 映射为中文词（如 `😃`→笑脸、`❤`→爱心、`🎉`→庆祝），其余 emoji、零宽字符和控制字符会被跳过并在 stderr 输出一行提示，不会静默丢失。唯一仍会被拒绝并提示（CLI 退出码 2，不生成 WAV）的是其他文字系统（西里尔、希腊、阿拉伯、希伯来、泰、天城文、私用区等）。注意：字母名与假名读法是近似方案，听感质量尚未验证。
 - 合成数据训练，音色是「设计出来的」而非真人克隆；自然度不及大模型 TTS，但体积极小、CPU 实时、可完全离线。
-- 数字/日期按 pypinyin 默认读法，未做复杂文本归一化（TN）。
+- 数字/日期/时间/金额/单位/百分比/手机号等由内置 `zh_tn` 文本归一化层在读前转成中文读法（如 `2026年12月19日`→「二零二六年十二月十九日」、`验证码8848`→「验证码八八四八」）；同时覆盖 `2.5万`/`1.2亿` 数量级、`①②③` 列表编号、`Ⅲ期` 罗马数字、`1/2`→「二分之一」、`3+2=5` 算式、`16GB`/`2.4GHz`/`100W` 单位、`3:2` 比分、`90°`、`编号#123`。额外标点（`《》〈〉「」『』【】〔〕[] {} · ‥` 以及 ASCII/排印引号与括号）会折叠到现有 13 个标点 token 上；无法朗读的只有其他文字系统（西里尔、希腊、阿拉伯、希伯来、泰、天城文、私用区等）。
 - 单句上限 512 token / 3000 帧；长文本由 `speak_text` 自动分句拼接。
 
 ---
 
 ## English summary
 
-**qora-voca-zh** is a 4.5M-parameter, three-voice (F2 young female / M2 mature male / M3 young male) Mandarin Chinese TTS model trained from scratch on 25.25 h of Qwen3-TTS-generated speech, on a single RTX 3060. It uses a source-filter synthesizer (no neural vocoder) and runs in real time on CPU. Weights: 17.3 MB PyTorch / 21.4 MB ONNX. Apache-2.0, forked from [tiny-voca](https://github.com/n4ze3m/tiny-voca). The Chinese front end is pypinyin + jieba mapped to a POLYGLOT-style phone inventory with tones on the stress channel; alignment uses a Mandarin CTC phoneme recogniser offline. No pretrained weights are loaded by the speech model itself. See `docs/` for the model card, dataset card, and training recipe.
+**qora-voca-zh** is a 4.5M-parameter, three-voice (F2 young female / M2 mature male / M3 young male) Mandarin Chinese TTS model trained from scratch on 25.25 h of Qwen3-TTS-generated speech, on a single RTX 3060. It uses a source-filter synthesizer (no neural vocoder) and runs in real time on CPU. Weights: 17.3 MB PyTorch / 21.4 MB ONNX. Apache-2.0, forked from [tiny-voca](https://github.com/n4ze3m/tiny-voca). The Chinese front end is pypinyin + jieba mapped to a POLYGLOT-style phone inventory with tones on the stress channel; alignment uses a Mandarin CTC phoneme recogniser offline. No pretrained weights are loaded by the speech model itself. Every Latin run is read letter-by-letter, kana gets an approximate Mandarin reading, and all printable ASCII symbols have readings; common emoji map to Chinese words while other emoji, zero-width and control characters are skipped with a stderr notice; extra punctuation folds onto the 13 existing punctuation tokens. The only remaining refusal is other writing systems (Cyrillic, Greek, Arabic, Hebrew, Thai, Devanagari, private-use). The letter-name and kana readings are approximations whose listening quality is unverified. See `docs/` for the model card, dataset card, and training recipe.

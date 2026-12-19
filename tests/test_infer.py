@@ -212,5 +212,62 @@ class LongTextTests(unittest.TestCase):
                 self.assertFalse((root / "out.wav").exists())
 
 
+class RealFrontEndCliTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.set_num_threads(1)
+        cls._directory = tempfile.TemporaryDirectory()
+        cls.root = Path(cls._directory.name)
+        cls.checkpoint = cls.root / "model.pt"
+        export_model(model(), cls.checkpoint, 1, "test")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._directory.cleanup()
+
+    def test_the_command_refuses_uncovered_text(self):
+        output = self.root / "uncovered.wav"
+        said = io.StringIO()
+        arguments = ["qora-voca-speak", "--checkpoint", str(self.checkpoint),
+                     "--text", "你好Привет", "--output", str(output)]
+        with patch("sys.argv", arguments), contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as stopped:
+            infer.main()
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("未覆盖", said.getvalue())
+        self.assertIn("Привет", said.getvalue())
+        self.assertFalse(output.exists())
+
+    def test_the_command_refuses_cyrillic(self):
+        output = self.root / "cyrillic.wav"
+        said = io.StringIO()
+        arguments = ["qora-voca-speak", "--checkpoint", str(self.checkpoint),
+                     "--text", "Привет", "--output", str(output)]
+        with patch("sys.argv", arguments), contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as stopped:
+            infer.main()
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertFalse(output.exists())
+
+    def test_the_command_skips_decorative_characters(self):
+        output = self.root / "emoji.wav"
+        said = io.StringIO()
+        printed = io.StringIO()
+        arguments = ["qora-voca-speak", "--checkpoint", str(self.checkpoint),
+                     "--text", "你好😀世界", "--output", str(output)]
+        with patch("sys.argv", arguments), contextlib.redirect_stdout(printed), contextlib.redirect_stderr(said):
+            infer.main()
+        self.assertTrue(output.exists())
+        self.assertIn("已跳过", said.getvalue())
+
+    def test_the_command_normalizes_digits(self):
+        output = self.root / "digits.wav"
+        printed = io.StringIO()
+        arguments = ["qora-voca-speak", "--checkpoint", str(self.checkpoint),
+                     "--text", "你好2026世界", "--output", str(output)]
+        with patch("sys.argv", arguments), contextlib.redirect_stdout(printed):
+            infer.main()
+        self.assertTrue(output.exists())
+        self.assertIn("Saved", printed.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

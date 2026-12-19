@@ -6,7 +6,7 @@ No network is needed; pypinyin's phrase dictionary is installed with it.
 import unittest
 
 from tiny_voca.text import (PHONES, PUNCTUATION, SPECIALS, SYMBOL_TO_ID, SYMBOLS, VOWEL_SET,
-                            NothingToPronounce, frontend_fingerprint, frontend_identity,
+                            NothingToPronounce, UncoveredText, frontend_fingerprint, frontend_identity,
                             normalize_text, phonemize, tokenize)
 from tiny_voca.zh_text import chunks, syllable_phones
 
@@ -89,6 +89,16 @@ class SyllableTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             syllable_phones("zzz9")
 
+    def test_standalone_nasal_syllables(self):
+        self.assertEqual(syllable_phones("n2"), (("n",), 2))
+        self.assertEqual(syllable_phones("ng2"), (("ng",), 2))
+        self.assertEqual(syllable_phones("m2"), (("m",), 2))
+        self.assertEqual(syllable_phones("hng1"), (("h", "ng"), 1))
+        self.assertEqual(syllable_phones("hm2"), (("h", "m"), 2))
+
+    def test_e_circumflex_zero_initial(self):
+        self.assertEqual(syllable_phones("ê4"), (("e",), 4))
+
 
 class PhonemizeTests(unittest.TestCase):
     def test_hello_world(self):
@@ -121,10 +131,23 @@ class PhonemizeTests(unittest.TestCase):
         self.assertIn("<unk>", result.symbols)
         self.assertEqual(result.unknown, ("zzz9",))
 
-    def test_latin_only_text_has_nothing_to_pronounce(self):
-        for text in ("hello world", "12345", "!!! ..."):
-            with self.assertRaises(NothingToPronounce):
-                phonemize(text)
+    def test_interjection_is_pronounced_not_unknown(self):
+        result = phonemize("嗯。")
+        self.assertEqual(result.unknown, ())
+        self.assertIn("n", result.symbols)
+
+    def test_punctuation_only_has_nothing_to_pronounce(self):
+        with self.assertRaises(NothingToPronounce):
+            phonemize("!!! ...")
+
+    def test_lower_case_latin_is_read_letter_by_letter(self):
+        self.assertEqual(phonemize("hello world").symbols,
+                         phonemize("艾尺伊艾勒艾勒欧 达布流欧阿尔艾勒迪").symbols)
+        self.assertTrue(phonemize("你好hello").symbols)
+
+    def test_digits_are_normalized_before_phonemizing(self):
+        self.assertEqual(phonemize("12345").symbols,
+                         phonemize("一万二千三百四十五").symbols)
 
     def test_empty_text_is_rejected(self):
         for text in ("", "   ", None):
@@ -148,6 +171,98 @@ class PhonemizeTests(unittest.TestCase):
                     continue
                 produced.update(phones)
         self.assertEqual(produced, set(PHONES))
+
+
+class PunctuationAndCjkCoverageTests(unittest.TestCase):
+    def test_book_title_brackets_fold_to_quotes(self):
+        self.assertEqual(phonemize("《红楼梦》第三回").symbols,
+                         phonemize("“红楼梦”第三回").symbols)
+
+    def test_corner_brackets_fold_to_quotes(self):
+        self.assertEqual(phonemize("他说：「你好」").symbols,
+                         phonemize("他说：“你好”").symbols)
+
+    def test_lenticular_brackets_fold_and_digits_normalize(self):
+        self.assertEqual(phonemize("【公告】关于2026年分红").symbols,
+                         phonemize("（公告）关于二零二六年分红").symbols)
+
+    def test_middle_dot_folds_to_space(self):
+        self.assertEqual(phonemize("哈利·波特").symbols,
+                         phonemize("哈利 波特").symbols)
+
+    def test_ideographic_zero_is_cjk(self):
+        self.assertEqual(phonemize("二〇二六年").symbols,
+                         phonemize("二零二六年").symbols)
+
+    def test_cjk_extension_b_is_pronounceable(self):
+        result = phonemize("㸚𠀀〇")
+        self.assertTrue(result.symbols)
+
+    def test_mixed_latin_and_punctuation_only_inputs(self):
+        self.assertTrue(phonemize("你好hello").symbols)
+        with self.assertRaises(NothingToPronounce):
+            phonemize("《")
+
+
+class DecorativeAndQuoteTests(unittest.TestCase):
+    def test_emoji_skipped_and_reported(self):
+        result = phonemize("你好😀")
+        self.assertEqual(result.symbols, phonemize("你好").symbols)
+        self.assertEqual(result.skipped, ("😀",))
+
+    def test_curated_emoji_maps_to_chinese(self):
+        self.assertEqual(phonemize("今天🎉").symbols, phonemize("今天庆祝").symbols)
+        self.assertEqual(phonemize("❤").symbols, phonemize("爱心").symbols)
+        self.assertEqual(phonemize("❤️").symbols, phonemize("爱心").symbols)
+        self.assertEqual(phonemize("❤️").skipped, ())
+
+    def test_zwj_emoji_sequence_is_skipped(self):
+        result = phonemize("你好👨‍👩‍👧")
+        self.assertEqual(result.skipped, ("👨", "👩", "👧"))
+        self.assertEqual(result.symbols, phonemize("你好").symbols)
+
+    def test_other_scripts_are_still_refused(self):
+        with self.assertRaises(UncoveredText):
+            phonemize("Привет")
+
+    def test_quotes_fold_to_typographic(self):
+        self.assertEqual(phonemize('他说"你好"').symbols,
+                         phonemize("他说“你好”").symbols)
+        self.assertEqual(phonemize("‹你好›").symbols,
+                         phonemize("“你好”").symbols)
+        self.assertEqual(phonemize("〝你好〞").symbols,
+                         phonemize("“你好”").symbols)
+
+    def test_ascii_and_fullwidth_parens_match(self):
+        self.assertEqual(phonemize("（测试）").symbols,
+                         phonemize("(测试)").symbols)
+
+
+class BugfixITests(unittest.TestCase):
+    def test_ascii_quote_pairing(self):
+        self.assertEqual(normalize_text("'你好'"), "“你好”")
+        self.assertEqual(normalize_text('"a" and "b"'), "“a” and “b”")
+        self.assertEqual(normalize_text('"他说"好"'), "“他说”好“")
+
+    def test_apostrophe_maps_to_closing_quote(self):
+        self.assertEqual(normalize_text("don't"), "don”t")
+
+    def test_typographic_quotes_keep_existing_mapping(self):
+        self.assertEqual(normalize_text("‘引用’"), "“引用”")
+
+    def test_single_quotes_phonemize_like_typographic_quotes(self):
+        self.assertEqual(phonemize("'你好'").symbols,
+                         phonemize("“你好”").symbols)
+
+    def test_c1_controls_are_skipped_and_reported(self):
+        for control in ("\x7f", "\u0085"):
+            result = phonemize("你好" + control)
+            self.assertEqual(result.skipped, (control,))
+            self.assertEqual(result.symbols, phonemize("你好").symbols)
+
+    def test_other_scripts_are_still_refused(self):
+        with self.assertRaises(UncoveredText):
+            phonemize("Привет")
 
 
 if __name__ == "__main__":

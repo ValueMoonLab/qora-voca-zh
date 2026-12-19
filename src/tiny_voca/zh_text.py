@@ -12,11 +12,13 @@ Design (mirrors src/tiny_voca/text.py of upstream tiny-voca):
 * Same token conventions as upstream: <bos> ... <eos>, <sp> between words,
   punctuation tokens may carry pauses and last zero frames.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import re
 import unicodedata
+
+from .zh_tn import normalize as text_normalize
 
 FRONTEND_VERSION = 2
 FRONTEND_NAME = "zh-pypinyin-polyglot"
@@ -98,15 +100,47 @@ ZERO_INITIAL = {
 
 _PUNCT_TRANSLATE = str.maketrans({
     ",": "，", ".": "。", "?": "？", "!": "！", ";": "；", ":": "：",
-    "(": "（", ")": "）", '"': "”", "'": "”", "…": "…", "—": "—",
+    "(": "（", ")": "）", '"': "“", "'": "”", "…": "…", "—": "—",
     "“": "“", "”": "”", "‘": "“", "’": "”",
+    "‹": "“", "›": "”", "〝": "“", "〞": "”",
+    "《": "“", "〈": "“", "«": "“", "「": "“", "『": "“",
+    "》": "”", "〉": "”", "»": "”", "」": "”", "』": "”",
+    "【": "（", "〔": "（", "［": "（", "[": "（", "{": "（", "〖": "（",
+    "】": "）", "〕": "）", "］": "）", "]": "）", "}": "）", "〗": "）",
+    "·": " ", "・": " ", "‧": " ", "•": " ",
+    "‥": "…", "⋯": "…",
 })
 _PUNCT_CHARS = frozenset(PUNCTUATION)
-_CJK = re.compile(r"[\u4e00-\u9fff]")
+_CJK = re.compile(r"[\u3007\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0002fa1f]")
+
+# Curated emoji -> Chinese word; substituted before removing decorative chars.
+_EMOJI_WORDS = {
+    "😃": "笑脸", "😄": "笑脸", "😁": "笑脸",
+    "😂": "笑哭", "😊": "微笑", "😍": "喜欢", "😭": "大哭",
+    "😡": "生气", "🙏": "拜托", "💪": "加油", "👍": "赞",
+    "👎": "踩", "👌": "好的", "❤": "爱心", "🎉": "庆祝",
+    "🔥": "火", "⭐": "星", "✅": "对勾", "❌": "叉",
+    "⚠": "注意", "📈": "上涨", "📉": "下跌", "💰": "钱",
+    "🏠": "家", "🚗": "车", "🐱": "猫", "🐶": "狗",
+    "☀": "晴", "🌧": "雨", "❄": "雪", "🎵": "音乐",
+    "📱": "手机", "💻": "电脑", "☕": "咖啡",
+}
+# Invisible formatting characters: silently removed, never reported.
+_INVISIBLE_RANGES = ((0x200B, 0x200F), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+                     (0x2028, 0x2029), (0x20E3, 0x20E3))
+# Visible decorative ranges: removed and reported in ``skipped``.
+_DECORATIVE_RANGES = ((0x1F000, 0x1FAFF), (0x2600, 0x27BF), (0x2B00, 0x2BFF))
 
 
 class NothingToPronounce(ValueError):
     pass
+
+
+class UncoveredText(ValueError):
+    """Text contains content the front end cannot pronounce (never silently dropped)."""
+    def __init__(self, spans):
+        self.spans = tuple(dict.fromkeys(str(s) for s in spans))
+        super().__init__("text contains content with no spoken form: " + ", ".join(repr(s) for s in self.spans))
 
 
 @dataclass(frozen=True)
@@ -115,6 +149,7 @@ class Phonemized:
     ids: tuple
     stress: tuple   # tone per token (0 for non-vowels/specials)
     unknown: tuple
+    skipped: tuple = ()
 
     def __len__(self):
         return len(self.ids)
@@ -140,10 +175,84 @@ def frontend_fingerprint():
     return hashlib.sha256(json.dumps(frontend_identity(), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _pair_ascii_quotes(text):
+    """Fold ASCII quotes into alternating typographic quotes."""
+    out = []
+    double_open = True
+    single_open = True
+    for i, char in enumerate(text):
+        if char == '"':
+            out.append("“" if double_open else "”")
+            double_open = not double_open
+        elif char == "'":
+            prev_char = text[i - 1] if i > 0 else ""
+            next_char = text[i + 1] if i + 1 < len(text) else ""
+            if (prev_char.isascii() and prev_char.isalnum()
+                    and next_char.isascii() and next_char.isalnum()):
+                out.append("”")
+            else:
+                out.append("“" if single_open else "”")
+                single_open = not single_open
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _in_ranges(code, ranges):
+    return any(start <= code <= end for start, end in ranges)
+
+
+def _is_control(char):
+    code = ord(char)
+    return (code < 0x20 and char not in "\t\n\r") or 0x7F <= code <= 0x9F
+
+
+def _strip_decorative(text):
+    """Substitute curated emoji, drop decorative characters, and report visible ones."""
+    out, skipped, seen = [], [], set()
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char in _EMOJI_WORDS:
+            out.append(_EMOJI_WORDS[char])
+            i += 2 if i + 1 < len(text) and text[i + 1] == "\uFE0F" else 1
+            continue
+        code = ord(char)
+        if _in_ranges(code, _INVISIBLE_RANGES):
+            i += 1
+            continue
+        if _is_control(char) or _in_ranges(code, _DECORATIVE_RANGES):
+            if char not in seen:
+                seen.add(char)
+                skipped.append(char)
+            i += 1
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out), tuple(skipped)
+
+
 def normalize_text(text):
-    text = unicodedata.normalize("NFKC", text).translate(_PUNCT_TRANSLATE)
+    text = unicodedata.normalize("NFKC", text)
+    text = _pair_ascii_quotes(text).translate(_PUNCT_TRANSLATE)
+    text = text.replace("〇", "零")
     text = re.sub(r"\.{3,}|。{3,}", "…", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _uncovered_runs(text):
+    """Consecutive runs of characters the front end has no spoken form for."""
+    runs, current = [], []
+    for char in text:
+        if char in _PUNCT_CHARS or char.isspace() or _CJK.match(char):
+            if current:
+                runs.append("".join(current))
+                current = []
+        else:
+            current.append(char)
+    if current:
+        runs.append("".join(current))
+    return runs
 
 
 def chunks(text):
@@ -169,7 +278,7 @@ def chunks(text):
 
 def _split_syllable(pinyin):
     """'zhong1' -> ('zh', 'ong', 1). pypinyin TONE3 output."""
-    m = re.fullmatch(r"([a-zü]+?)([0-5])", pinyin)
+    m = re.fullmatch(r"([a-züê]+?)([0-5])", pinyin)
     if not m:
         return None
     body, tone = m.group(1), int(m.group(2))
@@ -187,42 +296,47 @@ def syllable_phones(pinyin):
     if parts is None:
         raise KeyError(pinyin)
     ini, fin, tone = parts
-    if ini in ("y", "w", ""):
-        whole = ini + fin
-        if whole in ZERO_INITIAL:
-            return ZERO_INITIAL[whole], tone
-        # j/q/x + ü-family finals: pypinyin writes u after j/q/x/y
-        if ini in ("j", "q", "x") and fin.startswith("u"):
-            fin = "v" + fin[1:]
+    whole = ini + fin
+    if whole in ZERO_INITIAL:
+        return ZERO_INITIAL[whole], tone   # zero-initial syllables and standalone nasals (n/ng/m/hng/hm)
     if ini in ("j", "q", "x") and fin.startswith("u"):
-        fin = "v" + fin[1:]  # ju/qu/xu 的 u 实为 ü，走 v- 系映射
+        fin = "v" + fin[1:]                # ju/qu/xu: the written u is ü
     if ini in ("y", "w"):
-        ini = ""  # 其余 y/w 音节按零声母处理，滑音并入韵母首元音
+        ini = ""                           # any other y/w syllable: glide folds into the final
     phones = INITIAL_MAP.get(ini, ())
     if fin not in FINAL_MAP:
         raise KeyError(pinyin)
     return phones + FINAL_MAP[fin], tone
 
 
-def _piece_words(piece):
-    """CJK piece -> list of syllable lists (jieba words); latin piece -> letters spoken."""
+def _piece_words(piece, gaps=None):
+    """CJK piece -> list of syllable lists (jieba words).
+
+    Tokens pypinyin cannot turn into a TONE3 syllable are appended to ``gaps``
+    so ``phonemize`` can refuse them instead of dropping them silently.
+    """
     from pypinyin import lazy_pinyin, Style
     import jieba
+    if gaps is None:
+        gaps = []
     if _CJK.search(piece):
         words = []
         for word in jieba.cut(piece):
             if not word.strip():
                 continue
             if _CJK.search(word):
-                pys = lazy_pinyin(word, style=Style.TONE3, neutral_tone_with_five=True, errors="ignore")
-                syls = [p for p in pys if re.fullmatch(r"[a-zü]+[0-5]", p)]
+                pys = lazy_pinyin(word, style=Style.TONE3, neutral_tone_with_five=True, errors="default")
+                syls = []
+                for token in pys:
+                    if re.fullmatch(r"[a-züê]+[0-5]", token):
+                        syls.append(token)
+                    else:
+                        gaps.append(token)
                 if syls:
                     words.append(syls)
             elif word.strip():
-                words.append(list(word.strip()))
+                gaps.append(word.strip())
         return words
-    # pure latin/digits: keep as one "word" of letter names is out of scope v1;
-    # drop (corpus is Chinese sentences; digits get normalised upstream).
     return []
 
 
@@ -259,15 +373,25 @@ def tokenize(pieces):
 def phonemize(text):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("text must not be empty")
-    pieces = []
-    for punctuation, piece in chunks(normalize_text(text)):
+    cleaned, skipped = _strip_decorative(text)
+    prepared = normalize_text(text_normalize(cleaned))
+    uncovered = _uncovered_runs(prepared)
+    if uncovered:
+        raise UncoveredText(uncovered)
+    pieces, gaps = [], []
+    for punctuation, piece in chunks(prepared):
         if punctuation:
             pieces.append((True, piece))
         else:
-            words = _piece_words(piece)
+            words = _piece_words(piece, gaps)
             if words:
                 pieces.append((False, words))
-    return tokenize(pieces)
+    if gaps:
+        raise UncoveredText(gaps)
+    phon = tokenize(pieces)
+    if phon.unknown:
+        raise UncoveredText(phon.unknown)
+    return replace(phon, skipped=skipped)
 
 
 def is_phone(token_ids):
