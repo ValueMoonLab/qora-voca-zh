@@ -2,7 +2,8 @@
 
 ## Model details
 
-- **Name:** qora-voca-zh v1.0.0
+- **Name:** qora-voca-zh v1.1.0
+- **Release history:** v1.1.0 (2026-12-28) — front-end only: built-in `zh_tn` text normalization now covers mixed Chinese/Latin/digit text (Latin read letter-by-letter, numbers/units/dates converted), fixing silent dropping of characters outside the Chinese inventory; weights and ONNX are unchanged from v1.0.0. v1.0.0 (2026-11-24) — initial release.
 - **Type:** Text-to-speech, Mandarin Chinese only
 - **Architecture:** Feed-forward transformer + pitch-driven source-filter synthesizer (no neural vocoder). Fork of [tiny-voca](https://github.com/n4ze3m/tiny-voca).
 - **Parameters:** 4,532,299 (speech model; the source-filter head itself is 25,862 parameters)

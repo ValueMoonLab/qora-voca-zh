@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qora-voca-zh"
-version = "1.0.0"
+version = "1.1.0"
 description = "A 4.5M-parameter three-voice Mandarin Chinese text-to-speech model trained from scratch (fork of tiny-voca)"
 readme = "README.md"
 authors = [{ name = "ValueMoonLab" }]
